@@ -17,11 +17,12 @@ def record(
     detail: dict[str, Any],
     customer_id: str | None = None,
     conversation_id: str | None = None,
+    client_workspace_id: str | None = None,
 ) -> None:
     with db.connect() as conn:
         conn.execute(
             "INSERT INTO audit_log (ts, actor, customer_id, conversation_id, tool, arguments, "
-            "outcome, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "outcome, detail, client_workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 utcnow().isoformat(),
                 actor,
@@ -31,6 +32,7 @@ def record(
                 dumps(arguments),
                 outcome,
                 dumps(detail),
+                client_workspace_id,
             ),
         )
 

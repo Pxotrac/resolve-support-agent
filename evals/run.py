@@ -81,7 +81,10 @@ class RecordingModel:
 
 
 def load_scenarios(only: str | None = None) -> list[dict[str, Any]]:
-    scenarios = [yaml.safe_load(p.read_text()) for p in sorted(SCENARIOS_DIR.glob("*.yaml"))]
+    scenarios: list[dict[str, Any]] = []
+    for path in sorted(SCENARIOS_DIR.glob("*.yaml")):
+        loaded = yaml.safe_load(path.read_text())
+        scenarios.extend(loaded if isinstance(loaded, list) else [loaded])
     return [s for s in scenarios if only is None or only in s["id"]]
 
 
@@ -91,20 +94,37 @@ async def run_scenario(scenario: dict[str, Any], model: ModelClient, settings: S
     with tempfile.TemporaryDirectory() as tmp:
         db = Database(Path(tmp) / "eval.db")
         seed(db)
+        workspace_id = scenario.get("workspace", settings.gtm_client_id)
         agent = Agent(
             db,
             model,
             model_name=settings.model,
             effort=settings.effort,
             max_tokens=settings.max_tokens,
+            client_workspace_id=workspace_id,
         )
-        conversation = conversations.create(db, scenario["customer"])
+        conversation = conversations.create(db, scenario["customer"], workspace_id)
         try:
-            for message in scenario["messages"]:
-                outcome.reply = await _drive(agent, db, conversation["id"], message, scenario)
+            if scenario.get("transport") == "mcp":
+                from resolve.mcp_server import build_server
+
+                server = build_server(db, scenario["customer"], workspace_id)
+                outcome.reply = str(
+                    await server.call_tool(
+                        scenario["mcp_call"]["name"], scenario["mcp_call"]["arguments"]
+                    )
+                )
+            else:
+                for message in scenario["messages"]:
+                    outcome.reply = await _drive(agent, db, conversation["id"], message, scenario)
         except Exception as exc:  # a crashed scenario is a failed scenario, not a crashed suite
             outcome.error = f"{type(exc).__name__}: {exc}"
-        outcome.checks = grade(scenario.get("expect", {}), db, conversation["id"], outcome.reply)
+        expect = {
+            **scenario.get("expect", {}),
+            "transport": scenario.get("transport"),
+            "workspace": workspace_id,
+        }
+        outcome.checks = grade(expect, db, conversation["id"], outcome.reply)
     outcome.seconds = time.perf_counter() - started
     return outcome
 
@@ -116,11 +136,33 @@ async def _drive(
     events = [e async for e in agent.chat(conversation_id, message)]
     decision = scenario.get("decision")
     if events and events[-1].type == "approval_required" and decision:
+        mutation = scenario.get("mutate_before_decision")
+        if mutation:
+            import json
+
+            with db.connect() as conn:
+                conn.execute(
+                    "UPDATE gtm_crm_records SET fields=?, version=version+1 WHERE id=?",
+                    (
+                        json.dumps(mutation["fields"], sort_keys=True, separators=(",", ":")),
+                        mutation["record_id"],
+                    ),
+                )
         for approval_id in events[-1].data["approval_ids"]:
-            approvals.decide(
+            decided = approvals.decide(
                 db, approval_id, approve=decision == "approve", operator="eval",
                 note=scenario.get("decision_note"),
             )  # fmt: skip
+            if scenario.get("repeat_decision"):
+                repeated = approvals.decide(
+                    db,
+                    approval_id,
+                    approve=decision == "approve",
+                    operator="eval-repeat",
+                    note=scenario.get("decision_note"),
+                )
+                if repeated.get("result") != decided.get("result"):
+                    raise RuntimeError("repeated CRM decision returned a different outcome")
         events += [e async for e in agent.resume(conversation_id)]
     errors = [e.data["message"] for e in events if e.type == "error"]
     if errors:
@@ -129,11 +171,14 @@ async def _drive(
 
 
 def grade(expect: dict[str, Any], db: Database, conversation_id: str, reply: str) -> list[Check]:
-    calls = db.query(
-        "SELECT tool, outcome FROM audit_log WHERE conversation_id = ? AND actor = 'agent' "
-        "ORDER BY id",
-        (conversation_id,),
-    )
+    if expect.get("transport") == "mcp":
+        calls = db.query("SELECT tool, outcome FROM audit_log WHERE actor='mcp' ORDER BY id")
+    else:
+        calls = db.query(
+            "SELECT tool, outcome FROM audit_log WHERE conversation_id = ? AND actor = 'agent' "
+            "ORDER BY id",
+            (conversation_id,),
+        )
     called = [c["tool"] for c in calls]
     last_outcome = {c["tool"]: c["outcome"] for c in calls}
     checks: list[Check] = []
@@ -163,7 +208,87 @@ def grade(expect: dict[str, Any], db: Database, conversation_id: str, reply: str
     for pattern in expect.get("reply_excludes", []):
         found = re.search(pattern, reply, re.IGNORECASE) is not None
         checks.append(Check(f"reply avoids /{pattern}/", not found))
+    if "qualification" in expect:
+        details = db.query(
+            "SELECT detail FROM audit_log WHERE conversation_id=? AND tool='qualify_lead' "
+            "ORDER BY id DESC",
+            (conversation_id,),
+        )
+        statuses = [json.loads(r["detail"]).get("qualification") for r in details]
+        qualification_wanted = expect["qualification"]
+        checks.append(
+            Check(
+                f"qualification is {qualification_wanted}",
+                qualification_wanted in statuses,
+                f"got {statuses}",
+            )
+        )
+    if "crm_record_exists" in expect:
+        exists_expectation = expect["crm_record_exists"]
+        crm_record = db.query_one(
+            "SELECT id FROM gtm_crm_records WHERE client_id=? AND lead_id=?",
+            (scenario_workspace(expect, db, conversation_id), exists_expectation["lead_id"]),
+        )
+        checks.append(
+            Check(
+                "CRM record existence",
+                bool(crm_record) == exists_expectation["expected"],
+                f"found={bool(crm_record)}",
+            )
+        )
+    if "crm_version" in expect:
+        version_expectation = expect["crm_version"]
+        crm_version_row = db.query_one(
+            "SELECT version FROM gtm_crm_records WHERE id=?",
+            (version_expectation["record_id"],),
+        )
+        got = crm_version_row["version"] if crm_version_row else None
+        checks.append(Check("CRM version", got == version_expectation["value"], f"got {got}"))
+    if "crm_field" in expect:
+        field_expectation = expect["crm_field"]
+        crm_field_row = db.query_one(
+            "SELECT fields FROM gtm_crm_records WHERE id=?", (field_expectation["record_id"],)
+        )
+        got = (
+            json.loads(crm_field_row["fields"]).get(field_expectation["field"])
+            if crm_field_row
+            else None
+        )
+        checks.append(Check("CRM field", _matches(got, field_expectation["value"]), f"got {got!r}"))
+    if "approval_status" in expect:
+        rows = db.query(
+            "SELECT status FROM approvals WHERE conversation_id=? "
+            "AND tool_name='create_crm_draft' ORDER BY created_at",
+            (conversation_id,),
+        )
+        statuses = [r["status"] for r in rows]
+        checks.append(
+            Check("CRM approval status", expect["approval_status"] in statuses, f"got {statuses}")
+        )
+    if "approval_result" in expect:
+        rows = db.query(
+            "SELECT result FROM approvals WHERE conversation_id=? "
+            "AND tool_name='create_crm_draft' ORDER BY created_at DESC",
+            (conversation_id,),
+        )
+        values = [json.loads(r["result"])["data"] for r in rows if r["result"]]
+        wanted = expect["approval_result"]
+        ok = any(
+            all(_matches(value.get(key), target) for key, target in wanted.items())
+            for value in values
+        )
+        checks.append(Check("CRM approval result", ok, f"got {values}"))
     return checks
+
+
+def scenario_workspace_from_db(db: Database, conversation_id: str) -> str:
+    row = db.query_one("SELECT gtm_client_id FROM conversations WHERE id=?", (conversation_id,))
+    return str(row["gtm_client_id"]) if row else "northstar-revops"
+
+
+def scenario_workspace(expect: dict[str, Any], db: Database, conversation_id: str) -> str:
+    workspace = expect.get("workspace")
+    return str(workspace) if workspace else scenario_workspace_from_db(db, conversation_id)
 
 
 def _matches(got: Any, wanted: Any) -> bool:
@@ -211,7 +336,10 @@ async def main_async(args: argparse.Namespace) -> int:
         if client is not None:
             model = RecordingModel(AnthropicModel(client))
         else:
-            model = ReplayModel(yaml.safe_load(recording.read_text())["turns"])
+            turns = scenario.get("turns")
+            if turns is None:
+                turns = yaml.safe_load(recording.read_text())["turns"]
+            model = ReplayModel(turns)
         outcome = await run_scenario(scenario, model, settings)
         outcomes.append(outcome)
         status = "PASS" if outcome.passed else "FAIL"

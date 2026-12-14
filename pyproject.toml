@@ -1,7 +1,7 @@
 [project]
 name = "resolve"
 version = "0.1.0"
-description = "AI customer-support agent with tools, human-in-the-loop approvals, guardrails, evals and an MCP server."
+description = "GTM operations agent with client-scoped lead qualification, approval-gated local CRM tools, audit, evals and MCP."
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Yusuf Yuldashev" }]

@@ -15,7 +15,7 @@ from collections import defaultdict
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 import anthropic
 from anthropic.types import Message
@@ -49,7 +49,9 @@ class AnthropicModel:
         self._client = client
 
     def stream(self, params: dict[str, Any]) -> AbstractAsyncContextManager[ModelStream]:
-        return self._client.messages.stream(**params)
+        return cast(
+            AbstractAsyncContextManager[ModelStream], self._client.messages.stream(**params)
+        )
 
 
 @dataclass(frozen=True)
@@ -64,9 +66,17 @@ class ConversationStateError(Exception):
 
 class Agent:
     def __init__(
-        self, db: Database, model: ModelClient, *, model_name: str, effort: Effort, max_tokens: int
+        self,
+        db: Database,
+        model: ModelClient,
+        *,
+        model_name: str,
+        effort: Effort,
+        max_tokens: int,
+        client_workspace_id: str = "northstar-revops",
     ) -> None:
         self.db = db
+        self.client_workspace_id = client_workspace_id
         self._model = model
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         # Everything before `messages` is constant, so it is cached once for all conversations.
@@ -127,6 +137,7 @@ class Agent:
             db=self.db,
             customer_id=conversation["customer_id"],
             actor="agent",
+            client_workspace_id=conversation.get("gtm_client_id", self.client_workspace_id),
             conversation_id=conversation["id"],
         )
         for _ in range(MAX_STEPS):

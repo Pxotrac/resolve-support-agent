@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS conversations (
     customer_id TEXT NOT NULL REFERENCES customers(id),
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'awaiting_approval')),
     pending_results TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    gtm_client_id TEXT NOT NULL DEFAULT 'northstar-revops'
 );
 CREATE TABLE IF NOT EXISTS messages (
     conversation_id TEXT NOT NULL REFERENCES conversations(id),
@@ -90,7 +91,8 @@ CREATE TABLE IF NOT EXISTS approvals (
     decided_by TEXT,
     note TEXT,
     created_at TEXT NOT NULL,
-    decided_at TEXT
+    decided_at TEXT,
+    client_workspace_id TEXT
 );
 CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -101,8 +103,40 @@ CREATE TABLE IF NOT EXISTS audit_log (
     tool TEXT NOT NULL,
     arguments TEXT NOT NULL,
     outcome TEXT NOT NULL,
-    detail TEXT NOT NULL
+    detail TEXT NOT NULL,
+    client_workspace_id TEXT
 );
+-- GTM workspaces are additive to the original support schema.
+CREATE TABLE IF NOT EXISTS gtm_clients (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gtm_icps (
+    client_id TEXT PRIMARY KEY REFERENCES gtm_clients(id), profile TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gtm_qualification_rules (
+    client_id TEXT PRIMARY KEY REFERENCES gtm_clients(id), rules TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gtm_playbook_sources (
+    source_id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES gtm_clients(id),
+    title TEXT NOT NULL, body TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gtm_playbook_client ON gtm_playbook_sources(client_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS gtm_playbook_fts USING fts5(
+    title, body, tokenize='porter unicode61'
+);
+CREATE TABLE IF NOT EXISTS gtm_leads (
+    id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES gtm_clients(id),
+    company TEXT NOT NULL, industry TEXT, employee_count INTEGER, annual_revenue_usd INTEGER,
+    location TEXT, technologies TEXT NOT NULL DEFAULT '[]', signals TEXT NOT NULL DEFAULT '{}',
+    evidence TEXT NOT NULL DEFAULT '[]', notes TEXT, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gtm_leads_client ON gtm_leads(client_id, company);
+CREATE TABLE IF NOT EXISTS gtm_crm_records (
+    id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES gtm_clients(id),
+    lead_id TEXT NOT NULL, fields TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL, UNIQUE(client_id, lead_id)
+);
+CREATE INDEX IF NOT EXISTS idx_gtm_crm_client ON gtm_crm_records(client_id, id);
 """
 
 
@@ -140,6 +174,15 @@ class Database:
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA)
+            # Additive migrations for databases created before GTM workspaces existed.
+            for table, column, definition in (
+                ("conversations", "gtm_client_id", "TEXT NOT NULL DEFAULT 'northstar-revops'"),
+                ("approvals", "client_workspace_id", "TEXT"),
+                ("audit_log", "client_workspace_id", "TEXT"),
+            ):
+                columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+                if column not in columns:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     def query(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
         with self.connect() as conn:

@@ -5,10 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from resolve import approvals, audit
 from resolve.db import Database
 from resolve.tools import REGISTRY, anthropic_tools, call_tool
+from resolve.tools.handlers import CRMFields
 from tests.conftest import ctx_for
 
 SEATTLE = {"line1": "400 Pine St", "city": "Seattle", "region": "WA", "postal_code": "98101",
@@ -37,6 +39,47 @@ def test_every_tool_schema_is_strict_compatible() -> None:
         assert definition["description"]
         for obj in objects(definition["input_schema"]):
             assert obj["additionalProperties"] is False, definition["name"]
+
+
+def test_gtm_anthropic_schemas_are_accepted_without_weakening_backend_validation() -> None:
+    def validate_anthropic_input_schema(schema: Any) -> None:
+        """Mirror the schema checks applied to generated strict tool definitions."""
+        if isinstance(schema, dict):
+            if schema.get("type") == "object":
+                assert schema.get("additionalProperties") is False
+            if schema.get("type") == "integer":
+                assert "minimum" not in schema
+                assert "maximum" not in schema
+            for value in schema.values():
+                validate_anthropic_input_schema(value)
+        elif isinstance(schema, list):
+            for value in schema:
+                validate_anthropic_input_schema(value)
+
+    definitions = {definition["name"]: definition for definition in anthropic_tools()}
+    gtm_names = {"lookup_lead", "qualify_lead", "create_crm_draft"}
+    assert gtm_names <= definitions.keys()
+    for name in gtm_names:
+        definition = definitions[name]
+        assert definition["strict"] is True
+        validate_anthropic_input_schema(definition["input_schema"])
+
+    # Bounds are omitted only from the API schema; Pydantic remains authoritative.
+    fields = {
+        "company": None,
+        "contact_name": None,
+        "contact_email": None,
+        "title": None,
+        "industry": None,
+        "employee_count": -1,
+        "location": None,
+        "notes": None,
+    }
+    with pytest.raises(ValidationError, match="greater_than_equal"):
+        CRMFields.model_validate(fields)
+    fields["employee_count"] = 50_000_001
+    with pytest.raises(ValidationError, match="less_than_equal"):
+        CRMFields.model_validate(fields)
 
 
 def test_lookup_customer_lists_only_own_orders(db: Database) -> None:

@@ -3,17 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Resolve · Northwind Gear support</title>
+  <title>Resolve · GTM Operations Agent</title>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/app.js" defer></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="logo">R</span> Resolve <small>for Northwind Gear</small></div>
+    <div class="brand"><span class="logo">R</span> Resolve <small>GTM Operations Agent</small></div>
     <nav class="tabs" role="tablist">
-      <button role="tab" class="tab active" data-view="chat" aria-selected="true">Customer chat</button>
+      <button role="tab" class="tab active" data-view="chat" aria-selected="true">GTM workspace</button>
       <button role="tab" class="tab" data-view="operator" aria-selected="false">
-        Operator console <span id="pending-count" class="badge" hidden></span>
+        CRM approvals & activity <span id="pending-count" class="badge" hidden></span>
       </button>
     </nav>
     <div class="topbar-right">
@@ -25,20 +25,24 @@
   <main>
     <section id="view-chat" class="view active">
       <div class="chat-toolbar">
-        <label>Signed in as
-          <select id="customer-select"></select>
+        <label>Active client workspace
+          <select id="workspace-select"></select>
         </label>
         <button id="new-chat" class="btn ghost">New conversation</button>
       </div>
       <div id="messages" class="messages" aria-live="polite">
-        <div class="empty">Ask about an order, a refund or a policy. Try:
-          <button class="suggestion">Where is my latest order?</button>
-          <button class="suggestion">I'd like a refund for my trail runners from NW-5001, they don't fit.</button>
-          <button class="suggestion">Please change the address on NW-5003 to 400 Pine St, Seattle, WA 98101, US</button>
+        <div class="empty">Ask about a lead, its fit, or a CRM update. Try:
+          <button class="suggestion">Qualify lead L-NS-1001 and cite the playbook.</button>
+          <button class="suggestion">Why is L-NS-1002 not a fit?</button>
+          <button class="suggestion">Draft a CRM update for CRM-NS-001 with the new title VP of Sales.</button>
         </div>
       </div>
+      <section class="inspector panel">
+        <div class="panel-head"><h2>Lead inspector</h2><div class="inline-controls"><select id="lead-select" aria-label="Select lead"></select><button id="inspect-lead" class="btn ghost small">Inspect & qualify</button></div></div>
+        <div id="lead-details" class="lead-details muted">Select a lead to view facts, qualification, citations, and missing information.</div>
+      </section>
       <div id="approval-banner" class="banner" hidden>
-        A support specialist is reviewing an action in this conversation. The reply continues as soon as they decide.
+        A client proposal is waiting for a decision. The conversation continues after approval or rejection.
       </div>
       <form id="composer" class="composer">
         <textarea id="input" rows="1" placeholder="Message Northwind Gear support…" maxlength="4000" required></textarea>
@@ -50,7 +54,7 @@
       <div class="operator-grid">
         <div class="panel">
           <div class="panel-head">
-            <h2>Pending approvals</h2>
+            <h2>CRM proposals</h2>
             <label class="operator-name">Operator <input id="operator-name" value="jordan.k"></label>
           </div>
           <div id="approvals" class="approvals"></div>
@@ -58,11 +62,11 @@
         <div class="panel">
           <div class="panel-head">
             <h2>Audit trail</h2>
-            <button id="reset-demo" class="btn ghost small">Reset demo data</button>
+            <span class="muted">Select a workspace above to filter proposals.</span>
           </div>
           <div class="table-wrap">
             <table class="audit">
-              <thead><tr><th>Time</th><th>Actor</th><th>Customer</th><th>Tool</th><th>Outcome</th><th>Arguments</th></tr></thead>
+              <thead><tr><th>Time</th><th>Actor</th><th>Workspace</th><th>Action</th><th>Outcome</th><th>Details</th></tr></thead>
               <tbody id="audit-rows"></tbody>
             </table>
           </div>

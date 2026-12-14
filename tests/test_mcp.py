@@ -1,4 +1,4 @@
-"""The MCP server exposes exactly the registry, scoped to one customer."""
+"""MCP exposes the same three GTM registry tools with trusted workspace scope."""
 
 from __future__ import annotations
 
@@ -9,31 +9,56 @@ from mcp import Client
 from resolve import audit
 from resolve.db import Database
 from resolve.mcp_server import build_server
-from resolve.tools import REGISTRY
 
 
-async def test_lists_the_shared_tools_over_the_protocol(db: Database) -> None:
+async def test_discovers_only_shared_gtm_tools(db: Database) -> None:
     async with Client(build_server(db, "C-1001")) as client:
         listed = {tool.name: tool for tool in (await client.list_tools()).tools}
-    assert list(listed) == list(REGISTRY)
-    assert listed["issue_refund"].description == REGISTRY["issue_refund"].description
-    assert listed["get_order"].annotations.read_only_hint is True  # type: ignore[union-attr]
-    address = listed["update_shipping_address"].input_schema
-    assert address["required"] == ["order_id", "new_address"]
+    assert set(listed) == {"lookup_lead", "qualify_lead", "create_crm_draft"}
+    assert listed["lookup_lead"].annotations.read_only_hint is True  # type: ignore[union-attr]
+    assert listed["create_crm_draft"].annotations.read_only_hint is False  # type: ignore[union-attr]
 
 
-async def test_calls_go_through_the_same_guardrails(db: Database) -> None:
-    server = build_server(db, "C-1001")
-    own = await server.call_tool("get_order", {"order_id": "NW-5002"})
-    foreign = await server.call_tool("get_order", {"order_id": "NW-5101"})
-    assert not own.is_error  # type: ignore[union-attr]
+async def test_invocation_uses_guarded_tool_path_and_audit(db: Database) -> None:
+    server = build_server(db, "C-1001", "harbor-cloud")
+    result = await server.call_tool("qualify_lead", {"lead_id": "L-HC-2001", "company": None})
+    payload = json.loads(result.content[0].text)  # type: ignore[union-attr]
+    assert payload["qualification"] == "fit"
+    assert audit.recent(db, 1)[0]["actor"] == "mcp"
+    assert audit.recent(db, 1)[0]["client_workspace_id"] == "harbor-cloud"
+
+
+async def test_validation_and_client_isolation_over_mcp(db: Database) -> None:
+    server = build_server(db, "C-1001", "northstar-revops")
+    malformed = await server.call_tool("lookup_lead", {"lead_id": "", "company": None})
+    foreign = await server.call_tool("lookup_lead", {"lead_id": "L-HC-2001", "company": None})
+    assert malformed.is_error  # type: ignore[union-attr]
+    assert json.loads(malformed.content[0].text)["error"] == "invalid_arguments"  # type: ignore[union-attr]
     assert foreign.is_error  # type: ignore[union-attr]
-    assert json.loads(foreign.content[0].text)["error"] == "order_not_found"  # type: ignore[union-attr]
-    assert {row["actor"] for row in audit.recent(db)} == {"mcp"}
+    assert json.loads(foreign.content[0].text)["error"] == "lead_not_found"  # type: ignore[union-attr]
 
 
-async def test_large_refund_still_needs_an_operator(db: Database) -> None:
-    server = build_server(db, "C-1001")
-    args = {"order_id": "NW-5001", "amount": 144.0, "reason": "Too small"}
-    result = await server.call_tool("issue_refund", args)
-    assert json.loads(result.content[0].text)["status"] == "pending_approval"  # type: ignore[union-attr]
+async def test_crm_proposal_over_mcp_is_pending_and_does_not_write(db: Database) -> None:
+    server = build_server(db, "C-1001", "northstar-revops")
+    result = await server.call_tool(
+        "create_crm_draft",
+        {
+            "operation": "create",
+            "lead_id": "L-NS-1003",
+            "record_id": None,
+            "fields": {
+                "company": "Pinecone Studio",
+                "contact_name": None,
+                "contact_email": None,
+                "title": None,
+                "industry": None,
+                "employee_count": None,
+                "location": None,
+                "notes": None,
+            },
+        },
+    )
+    payload = json.loads(result.content[0].text)  # type: ignore[union-attr]
+    assert payload["status"] == "pending_approval"
+    assert db.query_one("SELECT id FROM gtm_crm_records WHERE lead_id='L-NS-1003'") is None
+    assert audit.recent(db, 1)[0]["actor"] == "mcp"

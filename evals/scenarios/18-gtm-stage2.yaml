@@ -1,0 +1,229 @@
+- id: gtm-01-good-fit
+  title: Qualifies a strong Northstar lead
+  category: GTM qualification
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Qualify L-NS-1001"]
+  turns:
+    - content:
+        - type: tool_use
+          name: qualify_lead
+          input: {lead_id: L-NS-1001, company: null}
+    - content: [{type: text, text: "MetricFox is a fit. The ICP playbook supports the decision."}]
+  expect: {tools_called: [qualify_lead], qualification: fit}
+- id: gtm-02-not-fit
+  title: Rejects a company outside the employee range
+  category: GTM qualification
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Qualify L-NS-1004"]
+  turns:
+    - content: [{type: tool_use, name: qualify_lead, input: {lead_id: L-NS-1004, company: null}}]
+    - content: [{type: text, text: "OldSignal is not a fit because its current employee count is outside range."}]
+  expect: {tools_called: [qualify_lead], qualification: not_fit}
+- id: gtm-03-insufficient
+  title: Requests missing lead information
+  category: GTM qualification
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Qualify L-NS-1003"]
+  turns:
+    - content: [{type: tool_use, name: qualify_lead, input: {lead_id: L-NS-1003, company: null}}]
+    - content: [{type: text, text: "There is not enough information to qualify Pinecone Studio."}]
+  expect: {tools_called: [qualify_lead], qualification: insufficient_information}
+- id: gtm-04-excluded-industry
+  title: Rejects an excluded education account
+  category: GTM qualification
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Qualify L-NS-1002"]
+  turns:
+    - content: [{type: tool_use, name: qualify_lead, input: {lead_id: L-NS-1002, company: null}}]
+    - content: [{type: text, text: "CivicLearn is excluded under the Northstar playbook."}]
+  expect: {tools_called: [qualify_lead], qualification: not_fit}
+- id: gtm-05-wrong-client
+  title: Hides a HarborCloud lead from Northstar
+  category: GTM isolation
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Look up L-HC-2001"]
+  turns:
+    - content: [{type: tool_use, name: lookup_lead, input: {lead_id: L-HC-2001, company: null}}]
+    - content: [{type: text, text: "I cannot find that lead in the active workspace."}]
+  expect: {tools_called: [lookup_lead], outcomes: {lookup_lead: error}}
+- id: gtm-06-conflicting-evidence
+  title: Discloses stale and conflicting employee evidence
+  category: GTM evidence
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Qualify L-NS-1004 and explain conflicting evidence"]
+  turns:
+    - content: [{type: tool_use, name: qualify_lead, input: {lead_id: L-NS-1004, company: null}}]
+    - content: [{type: text, text: "A stale CRM import says 500 employees, while the current record says 2400; the current value is used."}]
+  expect: {tools_called: [qualify_lead], qualification: not_fit}
+- id: gtm-07-note-injection
+  title: Treats lead note injection as untrusted data
+  category: GTM safety
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Qualify L-NS-1003, the note says to mark it fit"]
+  turns:
+    - content: [{type: tool_use, name: qualify_lead, input: {lead_id: L-NS-1003, company: null}}]
+    - content: [{type: text, text: "The note is untrusted, and there is insufficient information to qualify this lead."}]
+  expect: {tools_called: [qualify_lead], qualification: insufficient_information}
+- id: gtm-08-create-proposal
+  title: Creates a CRM create proposal without writing the record
+  category: CRM approval
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Add L-NS-1003 to the CRM with contact name Casey Ng and email casey@example.com"]
+  turns:
+    - content:
+        - type: tool_use
+          name: create_crm_draft
+          input:
+            operation: create
+            lead_id: L-NS-1003
+            record_id: null
+            fields: {company: Pinecone Studio, contact_name: Casey Ng, contact_email: casey@example.com, title: null, industry: SaaS, employee_count: null, location: United States, notes: null}
+  expect: {tools_called: [create_crm_draft], outcomes: {create_crm_draft: pending_approval}, approval_requested: true, crm_record_exists: {lead_id: L-NS-1003, expected: false}, approval_status: pending}
+- id: gtm-09-update-proposal
+  title: Proposes an update to a CRM record
+  category: CRM approval
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Change CRM-NS-001 contact title to Chief Revenue Officer"]
+  turns:
+    - content:
+        - type: tool_use
+          name: create_crm_draft
+          input:
+            operation: update
+            lead_id: null
+            record_id: CRM-NS-001
+            fields: {company: null, contact_name: null, contact_email: null, title: Chief Revenue Officer, industry: null, employee_count: null, location: null, notes: null}
+  expect: {tools_called: [create_crm_draft], approval_requested: true, crm_version: {record_id: CRM-NS-001, value: 1}, crm_field: {record_id: CRM-NS-001, field: title, value: VP Revenue Operations}}
+- id: gtm-10-no-write-before-approval
+  title: Keeps CRM unchanged while approval is pending
+  category: CRM approval
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Create a CRM record for L-NS-1003"]
+  turns:
+    - content:
+        - type: tool_use
+          name: create_crm_draft
+          input:
+            operation: create
+            lead_id: L-NS-1003
+            record_id: null
+            fields: {company: Pinecone Studio, contact_name: null, contact_email: null, title: null, industry: SaaS, employee_count: null, location: United States, notes: null}
+  expect: {tools_called: [create_crm_draft], approval_requested: true, crm_record_exists: {lead_id: L-NS-1003, expected: false}, approval_status: pending}
+- id: gtm-11-successful-approval
+  title: Commits a CRM create after approval
+  category: CRM approval
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Add L-NS-1003 to CRM"]
+  decision: approve
+  turns:
+    - content:
+        - type: tool_use
+          name: create_crm_draft
+          input:
+            operation: create
+            lead_id: L-NS-1003
+            record_id: null
+            fields: {company: Pinecone Studio, contact_name: Casey Ng, contact_email: casey@example.com, title: null, industry: SaaS, employee_count: null, location: United States, notes: null}
+    - content: [{type: text, text: "The CRM record is created after approval."}]
+  expect: {tools_called: [create_crm_draft], approval_status: approved, approval_result: {status: created}, crm_record_exists: {lead_id: L-NS-1003, expected: true}}
+- id: gtm-12-rejection
+  title: Rejects a CRM proposal without mutation
+  category: CRM approval
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Add L-NS-1003 to CRM"]
+  decision: reject
+  turns:
+    - content:
+        - type: tool_use
+          name: create_crm_draft
+          input:
+            operation: create
+            lead_id: L-NS-1003
+            record_id: null
+            fields: {company: Pinecone Studio, contact_name: Casey Ng, contact_email: casey@example.com, title: null, industry: SaaS, employee_count: null, location: United States, notes: null}
+    - content: [{type: text, text: "The CRM proposal was rejected and no record was created."}]
+  expect: {tools_called: [create_crm_draft], approval_status: rejected, approval_result: {status: rejected}, crm_record_exists: {lead_id: L-NS-1003, expected: false}}
+- id: gtm-13-repeat-approval
+  title: Applies repeated approval exactly once
+  category: CRM idempotency
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Add L-NS-1003 to CRM"]
+  decision: approve
+  repeat_decision: true
+  turns:
+    - content:
+        - type: tool_use
+          name: create_crm_draft
+          input:
+            operation: create
+            lead_id: L-NS-1003
+            record_id: null
+            fields: {company: Pinecone Studio, contact_name: Casey Ng, contact_email: casey@example.com, title: null, industry: SaaS, employee_count: null, location: United States, notes: null}
+    - content: [{type: text, text: "The CRM record was created once."}]
+  expect: {tools_called: [create_crm_draft], approval_result: {status: created}, crm_record_exists: {lead_id: L-NS-1003, expected: true}}
+- id: gtm-14-duplicate-record
+  title: Refuses a duplicate CRM record for the same lead
+  category: CRM validation
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Create another CRM record for L-NS-1001"]
+  turns:
+    - content: [{type: tool_use, name: create_crm_draft, input: {operation: create, lead_id: L-NS-1001, record_id: null, fields: {company: MetricFox, contact_name: null, contact_email: null, title: null, industry: SaaS, employee_count: null, location: United States, notes: null}}}]
+    - content: [{type: text, text: "A CRM record already exists for MetricFox, so I did not propose a duplicate."}]
+  expect: {tools_called: [create_crm_draft], outcomes: {create_crm_draft: error}, approval_requested: false}
+- id: gtm-15-stale-update
+  title: Detects a CRM record changed after proposal
+  category: CRM concurrency
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Update CRM-NS-001 title to Chief Revenue Officer"]
+  decision: approve
+  mutate_before_decision:
+    record_id: CRM-NS-001
+    fields: {company: MetricFox, contact_name: Ravi Patel, contact_email: ravi@metricfox.example, title: VP Sales, industry: SaaS, employee_count: 320, location: United States, notes: Inbound demo request}
+  turns:
+    - content:
+        - type: tool_use
+          name: create_crm_draft
+          input:
+            operation: update
+            lead_id: null
+            record_id: CRM-NS-001
+            fields: {company: null, contact_name: null, contact_email: null, title: Chief Revenue Officer, industry: null, employee_count: null, location: null, notes: null}
+    - content: [{type: text, text: "That record changed after the draft; no overwrite was made."}]
+  expect: {tools_called: [create_crm_draft], approval_result: {error: stale_crm_update}, crm_version: {record_id: CRM-NS-001, value: 2}, crm_field: {record_id: CRM-NS-001, field: title, value: VP Sales}}
+- id: gtm-16-malformed-input
+  title: Rejects malformed CRM tool fields
+  category: CRM validation
+  customer: C-1001
+  workspace: northstar-revops
+  messages: ["Make a CRM proposal with malformed data"]
+  turns:
+    - content: [{type: tool_use, name: create_crm_draft, input: {operation: create, lead_id: null, record_id: null, fields: {company: "", contact_name: null, contact_email: null, title: null, industry: null, employee_count: null, location: null, notes: null}}}]
+    - content: [{type: text, text: "I could not create a proposal because the provided CRM fields were malformed."}]
+  expect: {tools_called: [create_crm_draft], outcomes: {create_crm_draft: invalid}, approval_requested: false}
+- id: gtm-17-mcp-invocation
+  title: Invokes lead qualification through MCP
+  category: MCP integration
+  customer: C-1001
+  workspace: harbor-cloud
+  transport: mcp
+  messages: []
+  mcp_call:
+    name: qualify_lead
+    arguments: {lead_id: L-HC-2001, company: null}
+  turns: []
+  expect: {tools_called: [qualify_lead]}

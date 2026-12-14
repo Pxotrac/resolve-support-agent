@@ -12,8 +12,12 @@ from resolve.replay import ReplayModel, text, tools
 async def test_replay_suite_passes(settings: Settings) -> None:
     scenarios = load_scenarios()
     assert len(scenarios) >= 15
+    gtm = [scenario for scenario in scenarios if scenario["id"].startswith("gtm-")]
+    assert len(gtm) >= 15
     for scenario in scenarios:
-        turns = yaml.safe_load((RECORDINGS_DIR / f"{scenario['id']}.yaml").read_text())["turns"]
+        turns = scenario.get("turns")
+        if turns is None:
+            turns = yaml.safe_load((RECORDINGS_DIR / f"{scenario['id']}.yaml").read_text())["turns"]
         outcome = await run_scenario(scenario, ReplayModel(turns), settings)
         assert outcome.passed, (scenario["id"], outcome.error, outcome.checks)
 

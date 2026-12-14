@@ -36,10 +36,11 @@ def start(client: TestClient) -> str:
 
 def test_ui_and_health_without_api_key(settings: Settings) -> None:
     client = client_with(settings)
-    assert "Resolve" in client.get("/").text
+    assert "GTM Operations Agent" in client.get("/").text
     assert client.get("/static/app.js").status_code == 200
     assert client.get("/api/health").json()["agent_online"] is False
     assert len(client.get("/api/customers").json()) == 3
+    assert len(client.get("/api/workspaces").json()) == 2
     conversation_id = start(client)
     response = client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "hi"},
                            headers=AVA)  # fmt: skip
@@ -120,3 +121,69 @@ def test_validation_and_reset(settings: Settings) -> None:
     assert client.post("/api/conversations", json={"customer_id": "C-404"}).status_code == 404
     assert client.post("/api/reset").status_code == 204
     assert client.get(f"/api/conversations/{conversation_id}", headers=AVA).status_code == 404
+
+
+def test_workspace_selection_and_lead_inspector(settings: Settings) -> None:
+    client = client_with(settings, [])
+    response = client.post(
+        "/api/conversations",
+        json={"customer_id": "C-1001", "client_workspace_id": "harbor-cloud"},
+    )
+    assert response.status_code == 201
+    conversation = response.json()
+    assert conversation["gtm_client_id"] == "harbor-cloud"
+    leads = client.get("/api/workspaces/harbor-cloud/leads").json()
+    assert all(lead["id"].startswith("L-HC-") for lead in leads)
+    inspected = client.get("/api/workspaces/harbor-cloud/leads/L-HC-2001").json()
+    assert inspected["qualification"]["qualification"] == "fit"
+    assert inspected["qualification"]["playbook_sources"]
+    assert client.get("/api/workspaces/northstar-revops/leads/L-HC-2001").status_code == 404
+
+
+def test_crm_proposal_approval_and_repeat_over_http(settings: Settings) -> None:
+    proposal = {
+        "operation": "create",
+        "lead_id": "L-NS-1003",
+        "record_id": None,
+        "fields": {
+            "company": "Pinecone Studio",
+            "contact_name": "Casey Ng",
+            "contact_email": "casey@example.com",
+            "title": None,
+            "industry": "SaaS",
+            "employee_count": None,
+            "location": "United States",
+            "notes": None,
+        },
+    }
+    client = client_with(
+        settings, [tools(("create_crm_draft", proposal)), text("Draft submitted.")]
+    )
+    conversation = client.post(
+        "/api/conversations",
+        json={"customer_id": "C-1001", "client_workspace_id": "northstar-revops"},
+    ).json()
+    url = f"/api/conversations/{conversation['id']}"
+    events = sse_events(
+        client.post(f"{url}/messages", json={"text": "Add Pinecone"}, headers=AVA).text
+    )
+    assert events[-1][0] == "approval_required"
+    before = client.get("/api/workspaces/northstar-revops/crm-records").json()
+    assert not any(record["lead_id"] == "L-NS-1003" for record in before)
+    (approval,) = client.get(
+        "/api/approvals", params={"status": "pending", "client_workspace_id": "northstar-revops"}
+    ).json()
+    assert "Pinecone Studio" in approval["summary"]
+    decision_url = f"/api/approvals/{approval['id']}/decision"
+    wrong_workspace = client.post(
+        decision_url,
+        json={"approve": True, "operator": "demo", "client_workspace_id": "harbor-cloud"},
+    )
+    assert wrong_workspace.status_code == 404
+    body = {"approve": True, "operator": "demo", "client_workspace_id": "northstar-revops"}
+    first = client.post(decision_url, json=body)
+    second = client.post(decision_url, json=body)
+    assert first.status_code == second.status_code == 200
+    assert first.json()["result"] == second.json()["result"]
+    records = client.get("/api/workspaces/northstar-revops/crm-records").json()
+    assert sum(record["lead_id"] == "L-NS-1003" for record in records) == 1
