@@ -1,6 +1,6 @@
 // Resolve UI: customer chat (streamed over SSE) and the operator console. No build step.
 const $ = (sel) => document.querySelector(sel);
-const state = { customerId: null, conversation: null, busy: false, poll: null };
+const state = { customerId: "C-1001", workspaceId: null, conversation: null, busy: false, poll: null };
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -153,9 +153,43 @@ function setBusy(busy) {
 // ---------- conversation lifecycle ----------
 async function newConversation() {
   clearInterval(state.poll);
-  state.conversation = await api("/api/conversations", { method: "POST", body: { customer_id: state.customerId } });
+  state.conversation = await api("/api/conversations", { method: "POST", body: { customer_id: state.customerId, client_workspace_id: state.workspaceId } });
   renderTranscript([]);
+  await loadLeads();
   await refreshConversation();
+}
+
+async function loadLeads() {
+  if (!state.workspaceId) return;
+  const leads = await api(`/api/workspaces/${state.workspaceId}/leads`);
+  const select = $("#lead-select");
+  select.replaceChildren(...leads.map((lead) => new Option(`${lead.company} · ${lead.id}`, lead.id)));
+  if (leads.length) await inspectLead();
+  else $("#lead-details").textContent = "No leads in this workspace.";
+}
+
+async function inspectLead() {
+  const leadId = $("#lead-select").value;
+  if (!leadId) return;
+  const data = await api(`/api/workspaces/${state.workspaceId}/leads/${encodeURIComponent(leadId)}`);
+  const root = $("#lead-details");
+  root.replaceChildren();
+  const lead = data.lead;
+  root.append(el("div", "lead-title", `${lead.company} · ${lead.lead_id}`));
+  root.append(el("div", "lead-facts", `Industry: ${lead.industry ?? "unknown"} · Employees: ${lead.employee_count ?? "unknown"} · Location: ${lead.location ?? "unknown"} · Technologies: ${(lead.technologies || []).join(", ") || "unknown"}`));
+  const qualification = data.qualification;
+  root.append(el("div", `qualification ${qualification.qualification}`, qualification.qualification.replaceAll("_", " ").toUpperCase()));
+  root.append(el("div", "lead-reasons", (qualification.reasons || []).join(" ")));
+  root.append(el("div", "lead-reasons", `Missing: ${(qualification.missing_information || []).join(", ") || "none"}`));
+  const sources = el("div", "lead-sources");
+  for (const source of qualification.playbook_sources || []) {
+    const item = el("div", "source");
+    item.append(el("strong", "", `${source.source_id} · ${source.title}`), el("div", "", source.snippet));
+    sources.append(item);
+  }
+  root.append(sources);
+  if (qualification.evidence_assessment?.length) root.append(el("div", "lead-reasons", qualification.evidence_assessment.join(" ")));
+  if (lead.notes?.untrusted) root.append(el("div", "untrusted", `Untrusted lead note: ${lead.notes.untrusted}`));
 }
 
 async function refreshConversation() {
@@ -187,18 +221,24 @@ $("#input").addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); $("#composer").requestSubmit(); }
 });
 $("#new-chat").addEventListener("click", newConversation);
-$("#customer-select").addEventListener("change", (event) => { state.customerId = event.target.value; newConversation(); });
 
 // ---------- operator console ----------
 async function refreshOperator() {
-  const [pending, audit] = await Promise.all([api("/api/approvals?status=pending"), api("/api/audit?limit=200")]);
+  const query = `client_workspace_id=${encodeURIComponent(state.workspaceId)}`;
+  const [allApprovals, audit] = await Promise.all([api(`/api/approvals?${query}`), api("/api/audit?limit=200")]);
+  const pending = allApprovals.filter((a) => a.status === "pending" && a.tool_name === "create_crm_draft");
   const badge = $("#pending-count");
   badge.hidden = !pending.length;
   badge.textContent = pending.length;
 
   const list = $("#approvals");
+  const completed = allApprovals.filter((a) => a.status !== "pending" && a.tool_name === "create_crm_draft").slice(0, 8);
   list.replaceChildren(...pending.map(approvalCard));
-  if (!pending.length) list.append(el("div", "muted", "Nothing waiting. Refunds over $100 appear here."));
+  if (!pending.length) list.append(el("div", "muted", "No pending CRM proposals."));
+  if (completed.length) {
+    list.append(el("h3", "section-label", "Recent decisions"));
+    for (const approval of completed) list.append(completedApproval(approval));
+  }
 
   $("#audit-rows").replaceChildren(
     ...audit.map((row) => {
@@ -206,10 +246,10 @@ async function refreshOperator() {
       tr.append(
         el("td", "", new Date(row.ts).toLocaleTimeString()),
         el("td", "", row.actor),
-        el("td", "", row.customer_id ?? ""),
+        el("td", "", row.client_workspace_id ?? ""),
         el("td", "", row.tool),
         el("td", `outcome ${row.outcome}`, row.outcome),
-        el("td", "args", row.arguments),
+        el("td", "args", row.detail),
       );
       return tr;
     }),
@@ -227,39 +267,51 @@ function approvalCard(approval) {
       try {
         await api(`/api/approvals/${approval.id}/decision`, {
           method: "POST",
-          body: { approve, operator: $("#operator-name").value || "operator", note: note.value || null },
+          body: { approve, operator: $("#operator-name").value || "operator", note: note.value || null, client_workspace_id: state.workspaceId },
         });
       } catch (err) { alert(err.message); }
       refreshOperator();
     });
     actions.append(button);
   }
+  const proposed = el("pre", "proposal-json", JSON.stringify(approval.arguments, null, 2));
   card.append(
     el("div", "summary", approval.summary),
-    el("div", "meta", `${approval.customer_id} · ${approval.tool_name} · ${new Date(approval.created_at).toLocaleString()}`),
+    el("div", "meta", `${approval.client_workspace_id} · ${approval.tool_name} · ${new Date(approval.created_at).toLocaleString()}`),
+    proposed,
     note,
     actions,
   );
   return card;
 }
 
-$("#reset-demo").addEventListener("click", async () => {
-  if (!confirm("Reset all demo data? Conversations, approvals and the audit log are cleared.")) return;
-  await api("/api/reset", { method: "POST" });
-  await refreshOperator();
+function completedApproval(approval) {
+  const card = el("div", "approval completed");
+  card.append(el("div", "summary", approval.summary));
+  card.append(el("div", "meta", `${approval.status} · ${new Date(approval.decided_at).toLocaleString()}`));
+  card.append(el("pre", "proposal-json", JSON.stringify(approval.result?.data ?? {}, null, 2)));
+  return card;
+}
+
+$("#inspect-lead").addEventListener("click", inspectLead);
+$("#lead-select").addEventListener("change", inspectLead);
+$("#workspace-select").addEventListener("change", async (event) => {
+  state.workspaceId = event.target.value;
   await newConversation();
+  if ($("#view-operator").classList.contains("active")) refreshOperator();
 });
 
 // ---------- boot ----------
 (async function boot() {
-  const [health, customers] = await Promise.all([api("/api/health"), api("/api/customers")]);
+  const [health, workspaces] = await Promise.all([api("/api/health"), api("/api/workspaces")]);
   const status = $("#agent-status");
   status.textContent = health.agent_online ? `${health.model} · online` : "agent offline (no API key)";
   status.classList.add(health.agent_online ? "online" : "offline");
-  const select = $("#customer-select");
-  for (const c of customers) select.append(new Option(`${c.name} (${c.id})`, c.id));
-  state.customerId = customers[0]?.id;
+  const select = $("#workspace-select");
+  for (const workspace of workspaces) select.append(new Option(workspace.name, workspace.id));
+  state.workspaceId = workspaces.some((w) => w.id === "northstar-revops") ? "northstar-revops" : workspaces[0]?.id;
+  select.value = state.workspaceId;
   await newConversation();
   setInterval(() => { if ($("#view-operator").classList.contains("active")) refreshOperator(); }, 3000);
-  api("/api/approvals?status=pending").then((p) => { $("#pending-count").hidden = !p.length; $("#pending-count").textContent = p.length; });
+  api(`/api/approvals?status=pending&client_workspace_id=${state.workspaceId}`).then((p) => { const count = p.filter((a) => a.tool_name === "create_crm_draft").length; $("#pending-count").hidden = !count; $("#pending-count").textContent = count; });
 })();

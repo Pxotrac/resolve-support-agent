@@ -17,16 +17,20 @@ _INSERT_MESSAGE = (
 )
 
 
-def create(db: Database, customer_id: str) -> dict[str, Any]:
+def create(
+    db: Database, customer_id: str, client_workspace_id: str = "northstar-revops"
+) -> dict[str, Any]:
     conversation = {
         "id": new_id("CV"),
         "customer_id": customer_id,
         "status": "active",
         "created_at": utcnow().isoformat(),
+        "gtm_client_id": client_workspace_id,
     }
     with db.connect() as conn:
         conn.execute(
-            "INSERT INTO conversations (id, customer_id, status, created_at) VALUES (?, ?, ?, ?)",
+            "INSERT INTO conversations (id, customer_id, status, created_at, gtm_client_id) "
+            "VALUES (?, ?, ?, ?, ?)",
             tuple(conversation.values()),
         )
     return conversation
@@ -34,7 +38,7 @@ def create(db: Database, customer_id: str) -> dict[str, Any]:
 
 def get(db: Database, conversation_id: str) -> dict[str, Any] | None:
     return db.query_one(
-        "SELECT id, customer_id, status, created_at FROM conversations WHERE id = ?",
+        "SELECT id, customer_id, status, created_at, gtm_client_id FROM conversations WHERE id = ?",
         (conversation_id,),
     )
 

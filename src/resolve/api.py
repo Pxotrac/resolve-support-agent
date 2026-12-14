@@ -6,6 +6,7 @@ conversation is bound to one customer when it is created.
 """
 
 # No `from __future__ import annotations`: FastAPI resolves the closures' annotations at runtime.
+import json
 import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -24,12 +25,14 @@ from resolve.agent import Agent, AgentEvent, AnthropicModel, ConversationStateEr
 from resolve.config import Settings
 from resolve.db import Database
 from resolve.seed import ensure_seeded, seed
+from resolve.tools import ToolContext, call_tool
 
 STATIC_DIR = Path(__file__).parent / "static"
 
 
 class NewConversation(BaseModel):
     customer_id: str
+    client_workspace_id: str | None = None
 
 
 class ChatMessage(BaseModel):
@@ -40,6 +43,7 @@ class Decision(BaseModel):
     approve: bool
     operator: str = Field(min_length=1, max_length=80)
     note: str | None = Field(default=None, max_length=500)
+    client_workspace_id: str | None = None
 
 
 def create_app(settings: Settings, model: ModelClient | None = None) -> FastAPI:
@@ -55,6 +59,7 @@ def create_app(settings: Settings, model: ModelClient | None = None) -> FastAPI:
             model_name=settings.model,
             effort=settings.effort,
             max_tokens=settings.max_tokens,
+            client_workspace_id=settings.gtm_client_id,
         )
         if model
         else None
@@ -109,11 +114,57 @@ def create_app(settings: Settings, model: ModelClient | None = None) -> FastAPI:
         """Demo sign-in: the UI lets you pick which customer you are."""
         return db.query("SELECT id, name, tier FROM customers ORDER BY id")
 
+    def workspaces() -> list[dict[str, Any]]:
+        return db.query("SELECT id, name, description FROM gtm_clients ORDER BY name")
+
+    @app.get("/api/workspaces")
+    def list_workspaces() -> list[dict[str, Any]]:
+        return workspaces()
+
     @app.post("/api/conversations", status_code=201)
     def create_conversation(body: NewConversation) -> dict[str, Any]:
         if db.query_one("SELECT id FROM customers WHERE id = ?", (body.customer_id,)) is None:
             raise LookupError(body.customer_id)
-        return conversations.create(db, body.customer_id)
+        workspace = body.client_workspace_id or settings.gtm_client_id
+        if db.query_one("SELECT id FROM gtm_clients WHERE id=?", (workspace,)) is None:
+            raise LookupError(workspace)
+        return conversations.create(db, body.customer_id, workspace)
+
+    @app.get("/api/workspaces/{workspace_id}/leads")
+    def workspace_leads(workspace_id: str) -> list[dict[str, Any]]:
+        if db.query_one("SELECT id FROM gtm_clients WHERE id=?", (workspace_id,)) is None:
+            raise LookupError(workspace_id)
+        return db.query(
+            "SELECT id, company, industry, employee_count, location FROM gtm_leads "
+            "WHERE client_id=? ORDER BY company",
+            (workspace_id,),
+        )
+
+    @app.get("/api/workspaces/{workspace_id}/leads/{lead_id}")
+    def inspect_lead(workspace_id: str, lead_id: str) -> dict[str, Any]:
+        if db.query_one("SELECT id FROM gtm_clients WHERE id=?", (workspace_id,)) is None:
+            raise LookupError(workspace_id)
+        ctx = ToolContext(
+            db=db, customer_id="C-1001", actor="agent", client_workspace_id=workspace_id
+        )
+        lead = call_tool(ctx, "lookup_lead", {"lead_id": lead_id, "company": None})
+        qualification = call_tool(ctx, "qualify_lead", {"lead_id": lead_id, "company": None})
+        if lead.is_error:
+            raise LookupError(lead_id)
+        return {"lead": lead.data["lead"], "qualification": qualification.data}
+
+    @app.get("/api/workspaces/{workspace_id}/crm-records")
+    def crm_records(workspace_id: str) -> list[dict[str, Any]]:
+        if db.query_one("SELECT id FROM gtm_clients WHERE id=?", (workspace_id,)) is None:
+            raise LookupError(workspace_id)
+        rows = db.query(
+            "SELECT id, lead_id, fields, version, updated_at FROM gtm_crm_records "
+            "WHERE client_id=? ORDER BY id",
+            (workspace_id,),
+        )
+        for record in rows:
+            record["fields"] = json.loads(record["fields"])
+        return rows
 
     @app.get("/api/conversations/{conversation_id}")
     def read_conversation(conversation: Conversation) -> dict[str, Any]:
@@ -144,11 +195,25 @@ def create_app(settings: Settings, model: ModelClient | None = None) -> FastAPI:
             yield _sse(event)
 
     @app.get("/api/approvals")
-    def list_approvals(status: str | None = None) -> list[dict[str, Any]]:
-        return approvals.list_approvals(db, status)
+    def list_approvals(
+        status: str | None = None, client_workspace_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        rows = approvals.list_approvals(db, status)
+        return [
+            r
+            for r in rows
+            if not client_workspace_id or r.get("client_workspace_id") == client_workspace_id
+        ]
 
     @app.post("/api/approvals/{approval_id}/decision")
     def decide(approval_id: str, body: Decision) -> dict[str, Any]:
+        approval = approvals.get_approval(db, approval_id)
+        if approval is None:
+            raise HTTPException(404, "Approval not found.")
+        if approval["tool_name"] == "create_crm_draft" and body.client_workspace_id != approval.get(
+            "client_workspace_id"
+        ):
+            raise HTTPException(404, "Approval not found in the selected client workspace.")
         try:
             return approvals.decide(
                 db, approval_id, approve=body.approve, operator=body.operator, note=body.note

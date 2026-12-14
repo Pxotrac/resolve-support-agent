@@ -34,6 +34,7 @@ class Settings:
     max_tokens: int
     db_path: Path
     mcp_customer_id: str
+    gtm_client_id: str = "northstar-revops"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -48,4 +49,5 @@ class Settings:
             max_tokens=int(os.environ.get("CLAUDE_MAX_TOKENS", "16000")),
             db_path=Path(os.environ.get("RESOLVE_DB_PATH", PROJECT_ROOT / "data" / "resolve.db")),
             mcp_customer_id=os.environ.get("RESOLVE_MCP_CUSTOMER_ID", "C-1001"),
+            gtm_client_id=os.environ.get("RESOLVE_GTM_CLIENT_ID", "northstar-revops"),
         )

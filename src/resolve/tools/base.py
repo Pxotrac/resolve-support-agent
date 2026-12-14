@@ -27,6 +27,8 @@ class ToolContext:
     db: Database
     customer_id: str
     actor: Actor
+    # Set by trusted application configuration; never taken from tool arguments.
+    client_workspace_id: str = "northstar-revops"
     conversation_id: str | None = None
     approved_by: str | None = None
     now: datetime = field(default_factory=utcnow)
@@ -144,17 +146,28 @@ def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any]) -> ToolRes
         detail=result.data,
         customer_id=ctx.customer_id,
         conversation_id=ctx.conversation_id,
+        client_workspace_id=ctx.client_workspace_id,
     )
     return result
 
 
 def _clean_schema(node: Any) -> Any:
-    """Drop pydantic's cosmetic `title`/`default` keys; everything else is plain JSON Schema."""
+    """Adapt pydantic JSON Schema to the subset accepted by Anthropic tool inputs.
+
+    Numeric bounds remain enforced by the input model at execution time; Anthropic
+    rejects ``minimum``/``maximum`` on integer schemas, so omit only those keywords
+    from the API-facing schema.
+    """
     if isinstance(node, list):
         return [_clean_schema(v) for v in node]
     if not isinstance(node, dict):
         return node
-    cleaned = {k: _clean_schema(v) for k, v in node.items() if k not in ("title", "default")}
+    unsupported_integer_bounds = {"minimum", "maximum"} if node.get("type") == "integer" else set()
+    cleaned = {
+        k: _clean_schema(v)
+        for k, v in node.items()
+        if k not in {"title", "default"} | unsupported_integer_bounds
+    }
     if "properties" in node:  # property *names* may legitimately be "title" or "default"
         cleaned["properties"] = {k: _clean_schema(v) for k, v in node["properties"].items()}
     return cleaned
