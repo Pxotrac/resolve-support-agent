@@ -127,7 +127,7 @@ sequenceDiagram
   API->>DB: Validate workspace and store it on conversation
   U->>A: Inspect / qualify lead
   A->>T: lookup_lead / qualify_lead (lead key only)
-  T->>DB: Query by trusted workspace; FTS5 query also filters client
+  T->>DB: Query by trusted workspace and filter FTS5 results by client
   DB-->>T: Lead facts + scoped playbook snippets
   T-->>A: Qualification, reasons, citations, missing facts
   A->>T: create_crm_draft
