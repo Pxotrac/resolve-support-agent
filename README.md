@@ -134,11 +134,11 @@ sequenceDiagram
   T->>DB: Store proposal + pending approval + proposal audit
   Note over DB: CRM row is not written while pending
   O->>API: Approve or reject proposal for selected workspace
-  API->>DB: BEGIN IMMEDIATE; check workspace and target version
+  API->>DB: Begin transaction, check workspace and target version
   alt Approved and current
     DB->>DB: Write CRM row + approval result + audit rows
   else Rejected or stale
-    DB->>DB: Store decision/result + audit; leave CRM row unchanged
+    DB->>DB: Store decision and audit, leave CRM row unchanged
   end
   DB-->>API: Commit transaction
   API-->>UI: Show completed decision and result
