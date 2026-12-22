@@ -20,9 +20,7 @@ from pydantic import BaseModel
 from resolve.config import Settings
 from resolve.db import Database
 from resolve.seed import ensure_seeded
-from resolve.tools import REGISTRY, ToolContext, ToolSpec, call_tool
-
-GTM_TOOL_NAMES = frozenset({"lookup_lead", "qualify_lead", "create_crm_draft"})
+from resolve.tools import GTM_TOOL_NAMES, REGISTRY, ToolContext, ToolSpec, call_tool
 
 
 def build_server(
@@ -57,7 +55,7 @@ def _mcp_function(spec: ToolSpec, db: Database, customer_id: str, client_workspa
         ctx = ToolContext(
             db=db, customer_id=customer_id, actor="mcp", client_workspace_id=client_workspace_id
         )
-        result = call_tool(ctx, spec.name, payload)
+        result = call_tool(ctx, spec.name, payload, allowed_tools=GTM_TOOL_NAMES)
         return CallToolResult(
             content=[TextContent(type="text", text=result.to_content())], is_error=result.is_error
         )

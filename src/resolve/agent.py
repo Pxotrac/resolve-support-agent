@@ -74,19 +74,22 @@ class Agent:
         effort: Effort,
         max_tokens: int,
         client_workspace_id: str = "northstar-revops",
+        system_prompt: str = SYSTEM_PROMPT,
+        allowed_tools: frozenset[str] | None = None,
     ) -> None:
         self.db = db
         self.client_workspace_id = client_workspace_id
         self._model = model
+        self._allowed_tools = allowed_tools
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         # Everything before `messages` is constant, so it is cached once for all conversations.
         self._base_params: dict[str, Any] = {
             "model": model_name,
             "max_tokens": max_tokens,
             "system": [
-                {"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}
+                {"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}
             ],
-            "tools": anthropic_tools(),
+            "tools": anthropic_tools(allowed_tools),
             "tool_choice": {"type": "auto"},  # forced tool choice is a 400 on Opus 5.5
             "thinking": {"type": "adaptive"},  # always on for Opus 5.5; effort sets the depth
             "output_config": {"effort": effort},
@@ -188,7 +191,9 @@ class Agent:
                 yield AgentEvent(
                     "tool_call", {"id": block.id, "name": block.name, "input": block.input}
                 )
-                result = await asyncio.to_thread(call_tool, ctx, block.name, block.input)
+                result = await asyncio.to_thread(
+                    call_tool, ctx, block.name, block.input, allowed_tools=self._allowed_tools
+                )
                 status = outcome_label(result.data, result.is_error)
                 yield AgentEvent(
                     "tool_result", {"id": block.id, "name": block.name, "status": status}

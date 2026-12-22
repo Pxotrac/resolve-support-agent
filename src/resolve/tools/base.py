@@ -54,6 +54,7 @@ class ToolResult:
 
 # Statuses that describe what happened to an *action*; anything else is just data ("delivered").
 ACTION_STATUSES = frozenset({"pending_approval", "refunded", "rejected_by_specialist"})
+GTM_TOOL_NAMES = frozenset({"lookup_lead", "qualify_lead", "create_crm_draft"})
 
 
 def outcome_label(data: dict[str, Any], is_error: bool) -> str:
@@ -118,11 +119,19 @@ def tool(input_model: type[ToolInput], *, read_only: bool) -> Callable[[Handler]
     return register
 
 
-def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any]) -> ToolResult:
+def call_tool(
+    ctx: ToolContext,
+    name: str,
+    arguments: dict[str, Any],
+    *,
+    allowed_tools: frozenset[str] | None = None,
+) -> ToolResult:
     spec = REGISTRY.get(name)
     try:
         if spec is None:
             raise ToolError("unknown_tool", f"No tool named {name!r}.")
+        if allowed_tools is not None and name not in allowed_tools:
+            raise ToolError("tool_not_allowed", f"Tool {name!r} is not available in this agent.")
         result = spec.handler(ctx, spec.input_model.model_validate(arguments))
         outcome = "pending_approval" if result.approval_id else "ok"
     except ValidationError as exc:
