@@ -51,13 +51,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
 main { flex: 1; min-height: 0; display: flex; }
 .view { display: none; flex: 1; min-height: 0; }
 .view.active { display: flex; }
-#view-chat { flex-direction: column; max-width: 860px; margin: 0 auto; width: 100%; padding: 16px 20px; gap: 12px; }
+#view-chat.active {
+  display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  max-width: 1440px; margin: 0 auto; width: 100%; padding: 16px 20px; gap: 12px;
+}
 
-.chat-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--muted); }
+.chat-toolbar { grid-column: 1 / -1; min-width: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--muted); }
 .chat-toolbar select { margin-left: 6px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); }
 .inline-controls { display: flex; align-items: center; gap: 8px; }
 .inline-controls select { max-width: 340px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); }
-.inspector { flex: 0 1 clamp(140px, 34vh, 340px); min-height: 0; }
+.inspector { grid-column: 2; grid-row: 2 / 5; flex: 0 1 clamp(140px, 34vh, 340px); min-width: 0; min-height: 0; }
+.inspector .panel-head { align-items: flex-start; flex-wrap: wrap; }
+.inspector .inline-controls { flex: 1 1 100%; min-width: 0; }
+.inspector .inline-controls select { flex: 1 1 auto; min-width: 0; max-width: none; }
 .lead-details {
   flex: 1 1 auto; min-height: 0; min-width: 0; padding: 14px 16px;
   overflow-x: hidden; overflow-y: auto; display: grid; align-content: start; gap: 10px;
@@ -89,7 +96,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .btn.reject { background: var(--surface); border-color: var(--err); color: var(--err); }
 
 .messages {
-  flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+  grid-column: 1; grid-row: 2; flex: 1; min-width: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
   padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow);
 }
 .empty { color: var(--muted); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin: auto 0; }
@@ -115,10 +122,11 @@ main { flex: 1; min-height: 0; display: flex; }
 .chip.pending { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
 
 .banner {
+  grid-column: 1; grid-row: 3; min-width: 0;
   padding: 10px 14px; border-radius: 10px; font-size: 14px;
   background: color-mix(in srgb, var(--warn) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
 }
-.composer { display: flex; gap: 8px; }
+.composer { grid-column: 1; grid-row: 4; flex: 0 0 auto; min-width: 0; display: flex; gap: 8px; }
 .composer textarea {
   flex: 1; min-width: 0; resize: none; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--border);
   background: var(--surface); max-height: 160px;
@@ -157,6 +165,10 @@ main { flex: 1; min-height: 0; display: flex; }
 .outcome.denied, .outcome.error, .outcome.invalid, .outcome.rejected { color: var(--err); }
 .outcome.pending_approval { color: var(--warn); }
 
+@media (max-width: 900px) {
+  #view-chat.active { display: flex; flex-direction: column; max-width: 860px; }
+}
+
 @media (max-width: 760px) {
   .topbar { padding: 10px 16px; }
   .tabs { margin-left: 0; order: 3; width: 100%; }
@@ -166,7 +178,8 @@ main { flex: 1; min-height: 0; display: flex; }
 }
 
 @media (max-width: 560px) {
-  .inspector .panel-head { align-items: flex-start; flex-wrap: wrap; }
-  .inspector .inline-controls { flex: 1 1 100%; min-width: 0; }
-  .inspector .inline-controls select { flex: 1 1 auto; min-width: 0; max-width: none; }
+  .chat-toolbar { flex-wrap: wrap; }
+  .chat-toolbar label { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+  .chat-toolbar select { flex: 1 1 160px; min-width: 0; max-width: 100%; margin-left: 0; }
+  .chat-toolbar > .btn { margin-left: auto; }
 }

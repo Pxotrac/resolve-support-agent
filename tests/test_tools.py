@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from resolve import approvals, audit
 from resolve.db import Database
-from resolve.tools import REGISTRY, anthropic_tools, call_tool
+from resolve.tools import GTM_TOOL_NAMES, REGISTRY, anthropic_tools, call_tool
 from resolve.tools.handlers import CRMFields
 from tests.conftest import ctx_for
 
@@ -39,6 +39,26 @@ def test_every_tool_schema_is_strict_compatible() -> None:
         assert definition["description"]
         for obj in objects(definition["input_schema"]):
             assert obj["additionalProperties"] is False, definition["name"]
+
+
+def test_gtm_filter_keeps_original_support_registry_intact() -> None:
+    support_tools = {
+        "lookup_customer", "get_order", "track_shipment", "search_help_center",
+        "update_shipping_address", "issue_refund", "escalate_to_human",
+    }
+    assert support_tools <= REGISTRY.keys()
+    assert {spec["name"] for spec in anthropic_tools(GTM_TOOL_NAMES)} == GTM_TOOL_NAMES
+
+
+def test_tool_execution_rejects_names_outside_allowlist(db: Database) -> None:
+    result = call_tool(
+        ctx_for(db),
+        "get_order",
+        {"order_id": "NW-5001"},
+        allowed_tools=GTM_TOOL_NAMES,
+    )
+    assert result.is_error
+    assert result.data["error"] == "tool_not_allowed"
 
 
 def test_gtm_anthropic_schemas_are_accepted_without_weakening_backend_validation() -> None:

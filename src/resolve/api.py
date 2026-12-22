@@ -24,8 +24,9 @@ from resolve import approvals, audit, conversations
 from resolve.agent import Agent, AgentEvent, AnthropicModel, ConversationStateError, ModelClient
 from resolve.config import Settings
 from resolve.db import Database
+from resolve.prompts import GTM_SYSTEM_PROMPT, SYSTEM_PROMPT
 from resolve.seed import ensure_seeded, seed
-from resolve.tools import ToolContext, call_tool
+from resolve.tools import GTM_TOOL_NAMES, ToolContext, call_tool
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -46,7 +47,9 @@ class Decision(BaseModel):
     client_workspace_id: str | None = None
 
 
-def create_app(settings: Settings, model: ModelClient | None = None) -> FastAPI:
+def create_app(
+    settings: Settings, model: ModelClient | None = None, *, gtm_agent: bool = True
+) -> FastAPI:
     """`model` is injectable for tests; by default a real client is built when a key exists."""
     db = Database(settings.db_path)
     ensure_seeded(db)
@@ -60,6 +63,8 @@ def create_app(settings: Settings, model: ModelClient | None = None) -> FastAPI:
             effort=settings.effort,
             max_tokens=settings.max_tokens,
             client_workspace_id=settings.gtm_client_id,
+            system_prompt=GTM_SYSTEM_PROMPT if gtm_agent else SYSTEM_PROMPT,
+            allowed_tools=GTM_TOOL_NAMES if gtm_agent else None,
         )
         if model
         else None

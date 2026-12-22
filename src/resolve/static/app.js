@@ -161,7 +161,23 @@ async function newConversation() {
 
 async function loadLeads() {
   if (!state.workspaceId) return;
-  const leads = await api(`/api/workspaces/${state.workspaceId}/leads`);
+  const workspaceId = state.workspaceId;
+  const base = `/api/workspaces/${encodeURIComponent(workspaceId)}`;
+  const [leads, records] = await Promise.all([
+    api(`${base}/leads`), api(`${base}/crm-records`),
+  ]);
+  if (workspaceId !== state.workspaceId) return;
+  const qualifications = [];
+  for (const lead of leads) {
+    const detail = await api(`${base}/leads/${encodeURIComponent(lead.id)}`);
+    qualifications.push({ id: lead.id, outcome: detail.qualification.qualification });
+    if (detail.qualification.qualification === "not_fit") break;
+  }
+  if (workspaceId !== state.workspaceId) return;
+  const suggestions = globalThis.resolveWorkspaceSuggestions(leads, records, qualifications);
+  emptyState.querySelectorAll(".suggestion").forEach((button, index) => {
+    button.textContent = suggestions[index];
+  });
   const select = $("#lead-select");
   select.replaceChildren(...leads.map((lead) => new Option(`${lead.company} · ${lead.id}`, lead.id)));
   if (leads.length) await inspectLead();

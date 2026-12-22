@@ -2,6 +2,7 @@
 
 from resolve.tools import handlers as _handlers  # noqa: F401  (registers the tools)
 from resolve.tools.base import (
+    GTM_TOOL_NAMES,
     REGISTRY,
     ToolContext,
     ToolResult,
@@ -11,6 +12,7 @@ from resolve.tools.base import (
 )
 
 __all__ = [
+    "GTM_TOOL_NAMES",
     "REGISTRY",
     "ToolContext",
     "ToolResult",
@@ -21,6 +23,10 @@ __all__ = [
 ]
 
 
-def anthropic_tools() -> list[dict[str, object]]:
+def anthropic_tools(allowed_tools: frozenset[str] | None = None) -> list[dict[str, object]]:
     """Tool definitions in registry order: stable bytes keep the prompt cache warm."""
-    return [spec.anthropic_definition() for spec in REGISTRY.values()]
+    return [
+        spec.anthropic_definition()
+        for spec in REGISTRY.values()
+        if allowed_tools is None or spec.name in allowed_tools
+    ]

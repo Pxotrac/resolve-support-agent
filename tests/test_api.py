@@ -10,12 +10,17 @@ from fastapi.testclient import TestClient
 from resolve.api import create_app
 from resolve.config import Settings
 from resolve.replay import ReplayModel, Turn, text, tools
+from resolve.tools import GTM_TOOL_NAMES
 
 AVA = {"X-Customer-Id": "C-1001"}
 
 
-def client_with(settings: Settings, turns: list[Turn] | None = None) -> TestClient:
-    return TestClient(create_app(settings, ReplayModel(turns) if turns is not None else None))
+def client_with(
+    settings: Settings, turns: list[Turn] | None = None, *, gtm_agent: bool = True
+) -> TestClient:
+    return TestClient(
+        create_app(settings, ReplayModel(turns) if turns is not None else None, gtm_agent=gtm_agent)
+    )
 
 
 def sse_events(body: str) -> list[tuple[str, dict[str, Any]]]:
@@ -49,7 +54,8 @@ def test_ui_and_health_without_api_key(settings: Settings) -> None:
 
 def test_chat_streams_text_and_tool_events(settings: Settings) -> None:
     client = client_with(
-        settings, [tools(("get_order", {"order_id": "NW-5002"})), text("It was delivered.")]
+        settings, [tools(("get_order", {"order_id": "NW-5002"})), text("It was delivered.")],
+        gtm_agent=False,
     )
     conversation_id = start(client)
     response = client.post(
@@ -67,6 +73,37 @@ def test_chat_streams_text_and_tool_events(settings: Settings) -> None:
     assert transcript[1]["outcome"] == "ok"
 
 
+def test_gtm_agent_prompt_tools_and_execution_boundary(settings: Settings) -> None:
+    model = ReplayModel(
+        [
+            tools(("issue_refund", {"order_id": "NW-5001", "amount": 10, "reason": "test"})),
+            text("That support action is unavailable in this workspace."),
+        ]
+    )
+    client = TestClient(create_app(settings, model))
+    conversation_id = start(client)
+    events = sse_events(
+        client.post(
+            f"/api/conversations/{conversation_id}/messages", json={"text": "refund"}, headers=AVA
+        ).text
+    )
+    request = model.requests[0]
+    assert "GTM Operations Agent" in request["system"][0]["text"]
+    assert {tool["name"] for tool in request["tools"]} == GTM_TOOL_NAMES
+    assert all(tool["name"] not in {"issue_refund", "get_order"} for tool in request["tools"])
+    result = next(data for event, data in events if event == "tool_result")
+    assert result["status"] == "error"
+    transcript = client.get(f"/api/conversations/{conversation_id}", headers=AVA).json()[
+        "transcript"
+    ]
+    tool_entry = next(entry for entry in transcript if entry["kind"] == "tool")
+    assert tool_entry["outcome"] == "error"
+    trail = client.get("/api/audit").json()
+    assert trail[0]["tool"] == "issue_refund"
+    assert trail[0]["outcome"] == "error"
+    assert client.get("/api/approvals", params={"status": "pending"}).json() == []
+
+
 def test_conversations_are_private_to_their_customer(settings: Settings) -> None:
     client = client_with(settings, [])
     conversation_id = start(client)
@@ -81,7 +118,9 @@ def test_conversations_are_private_to_their_customer(settings: Settings) -> None
 
 def test_approval_flow_over_http(settings: Settings) -> None:
     refund = {"order_id": "NW-5001", "amount": 144.0, "reason": "Too small"}
-    client = client_with(settings, [tools(("issue_refund", refund)), text("Refund approved.")])
+    client = client_with(
+        settings, [tools(("issue_refund", refund)), text("Refund approved.")], gtm_agent=False
+    )
     conversation_id = start(client)
     url = f"/api/conversations/{conversation_id}"
     events = sse_events(client.post(f"{url}/messages", json={"text": "refund"}, headers=AVA).text)
@@ -137,6 +176,10 @@ def test_workspace_selection_and_lead_inspector(settings: Settings) -> None:
     inspected = client.get("/api/workspaces/harbor-cloud/leads/L-HC-2001").json()
     assert inspected["qualification"]["qualification"] == "fit"
     assert inspected["qualification"]["playbook_sources"]
+    harbor_records = client.get("/api/workspaces/harbor-cloud/crm-records").json()
+    assert all(record["id"].startswith("CRM-HC-") for record in harbor_records)
+    northstar_records = client.get("/api/workspaces/northstar-revops/crm-records").json()
+    assert all(record["id"].startswith("CRM-NS-") for record in northstar_records)
     assert client.get("/api/workspaces/northstar-revops/leads/L-HC-2001").status_code == 404
 
 
