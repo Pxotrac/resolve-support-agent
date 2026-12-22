@@ -43,8 +43,13 @@ def test_every_tool_schema_is_strict_compatible() -> None:
 
 def test_gtm_filter_keeps_original_support_registry_intact() -> None:
     support_tools = {
-        "lookup_customer", "get_order", "track_shipment", "search_help_center",
-        "update_shipping_address", "issue_refund", "escalate_to_human",
+        "lookup_customer",
+        "get_order",
+        "track_shipment",
+        "search_help_center",
+        "update_shipping_address",
+        "issue_refund",
+        "escalate_to_human",
     }
     assert support_tools <= REGISTRY.keys()
     assert {spec["name"] for spec in anthropic_tools(GTM_TOOL_NAMES)} == GTM_TOOL_NAMES

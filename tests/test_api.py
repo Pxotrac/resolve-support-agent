@@ -54,7 +54,8 @@ def test_ui_and_health_without_api_key(settings: Settings) -> None:
 
 def test_chat_streams_text_and_tool_events(settings: Settings) -> None:
     client = client_with(
-        settings, [tools(("get_order", {"order_id": "NW-5002"})), text("It was delivered.")],
+        settings,
+        [tools(("get_order", {"order_id": "NW-5002"})), text("It was delivered.")],
         gtm_agent=False,
     )
     conversation_id = start(client)
