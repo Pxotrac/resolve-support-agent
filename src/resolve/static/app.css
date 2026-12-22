@@ -165,13 +165,10 @@ main { flex: 1; min-height: 0; display: flex; }
 .outcome.denied, .outcome.error, .outcome.invalid, .outcome.rejected { color: var(--err); }
 .outcome.pending_approval { color: var(--warn); }
 
-@media (max-width: 900px) {
-  #view-chat.active { display: flex; flex-direction: column; max-width: 860px; }
-}
-
 @media (max-width: 760px) {
   .topbar { padding: 10px 16px; }
   .tabs { margin-left: 0; order: 3; width: 100%; }
+  #view-chat.active { display: flex; flex-direction: column; max-width: 860px; }
   #view-chat, .operator-grid { padding: 12px 16px; }
   .operator-grid { grid-template-columns: 1fr; overflow-y: auto; }
   .msg { max-width: 92%; }
